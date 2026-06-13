@@ -1,0 +1,67 @@
+import os
+import ccxt
+from fastapi import FastAPI, Request, HTTPException
+from pydantic import BaseModel
+
+app = FastAPI(title="AI Bot Regime Feed Gateway v6")
+
+try:
+    exchange = ccxt.bybit({ 
+        'apiKey': os.getenv('EXCHANGE_API_KEY'),
+        'secret': os.getenv('EXCHANGE_SECRET_KEY'),
+        'enableRateLimit': True,
+        'options': {
+            'defaultType': 'future',  
+        }
+    })
+except Exception as e:
+    print(f"Exchange එක සම්බන්ධ කිරීමේදී දෝෂයක්: {str(e)}")
+
+class TradingViewPayload(BaseModel):
+    source: str
+    symbol: str
+    side: str
+    timeframe: str
+    confidence: float
+    indicators: dict
+    regime: str
+    note: str
+    ts: float
+
+@app.get("/")
+def root():
+    return {"status": "Bot is running online successfully!"}
+
+@app.post("/webhook")
+async def receive_webhook(payload: TradingViewPayload):
+    try:
+        print(f"🔔 නව සංඥාවක් ලැබුණා: {payload.symbol} -> {payload.side.upper()} (Confidence: {payload.confidence})")
+        
+        if payload.confidence < 0.70:
+            print("⚠️ ට්‍රේඩ් එක මඟ හැරියා: විශ්වාසනීයත්වය මදි")
+            return {"status": "Ignored", "reason": "Confidence is below 0.70"}
+            
+        base_currency = payload.symbol.replace("USDT", "")
+        market_symbol = f"{base_currency}/USDT:USDT"
+        
+        trade_amount_usd = 10.0 
+        
+        ticker = exchange.fetch_ticker(market_symbol)
+        current_price = ticker['last']
+        
+        amount = trade_amount_usd / current_price
+        
+        order = None
+        if payload.side.lower() == "buy":
+            order = exchange.create_market_buy_order(market_symbol, amount)
+            print(f"✅ BUY Order එක සාර්ථකයි! ID: {order['id']}")
+            
+        elif payload.side.lower() == "sell":
+            order = exchange.create_market_sell_order(market_symbol, amount)
+            print(f"✅ SELL Order එක සාර්ථකයි! ID: {order['id']}")
+            
+        return {"status": "Success", "order_id": order['id'] if order else "None"}
+
+    except Exception as e:
+        print(f"❌ දෝෂයක් ඇතිවුණා: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
